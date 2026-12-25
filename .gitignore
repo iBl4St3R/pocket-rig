@@ -1,0 +1,13 @@
+node_modules/
+build/
+.gradle/
+.kotlin/
+local.properties
+*.apk
+
+# Archiwum wydanych wersji apki ma byc w repo
+!archiwum/*.apk
+
+# Prywatne
+komunikaty-dla-agenta.md
+PowerToys_Paste_*.png

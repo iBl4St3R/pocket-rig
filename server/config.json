@@ -1,0 +1,31 @@
+{
+  "port": 8765,
+  "reposDir": "C:\\Users\\usmat\\source\\repos",
+  "nexusGame": "carmechanicsimulator2027",
+  "mods": {
+    "BlastCoreOS": { "id": 16, "aliases": ["blastcore", "blast core", "blast kor", "blastcor"] },
+    "OXL": { "id": 7, "aliases": ["oxl", "o x l"] },
+    "Car Rental Company": { "id": 24, "aliases": ["car rental", "rental", "wypozyczalnia"] },
+    "Simple Console": { "id": 2, "aliases": ["simple console", "konsola"] },
+    "GlideRail": { "id": 9, "aliases": ["gliderail", "glide rail", "glajd rejl"] },
+    "Nitro Jackpot": { "id": 23, "aliases": ["nitro jackpot", "nitro", "kasyno"] },
+    "TheBucket": { "id": 12, "aliases": ["the bucket", "bucket", "baket"] },
+    "UITK Framework": { "id": 5, "aliases": ["uitk", "framework"] },
+    "Import Any Car": { "id": 25, "aliases": ["import any car", "import car"] }
+  },
+  "folders": {
+    "Crime City": "C:\\Unity projects\\CrimeCity"
+  },
+  "contacts": {
+    "Mircin, Seph (grupa na Discordzie)": ["Marcin Saw", "Marcin Save", "Marcin set", "mircinsef", "Mircin Sef"],
+    "Seph": ["Sef", "Sep", "z sepem"]
+  },
+  "sites": {
+    "Nexus": { "url": "https://www.nexusmods.com/carmechanicsimulator2027", "aliases": ["nexus", "nexusa", "nexusie", "neksus", "neksusa"] },
+    "Google": { "url": "https://www.google.com", "aliases": ["google", "googla", "gugle", "gogle"] },
+    "YouTube": { "url": "https://www.youtube.com", "aliases": ["youtube", "jutub", "yt"] },
+    "GitHub": { "url": "https://github.com", "aliases": ["github", "githaba", "git hub"] },
+    "Gmail": { "url": "https://mail.google.com", "aliases": ["gmail", "poczta", "poczte", "maila"] },
+    "Claude": { "url": "https://claude.ai", "aliases": ["claude", "klod"] }
+  }
+}

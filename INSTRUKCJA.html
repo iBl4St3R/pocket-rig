@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Pocket Rig: instrukcja</title>
+<style>
+:root{color-scheme:light dark}body{font:17px/1.55 "Segoe UI",sans-serif;max-width:820px;margin:40px auto;padding:0 20px}
+h1{margin-bottom:4px}h2{margin-top:40px;border-bottom:1px solid #8886;padding-bottom:6px}li{margin:6px 0}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #8886;padding:8px 10px;text-align:left;vertical-align:top}
+code{background:#8882;padding:2px 6px;border-radius:5px}
+</style></head><body>
+<h1>Pocket Rig</h1><p>Telefon jako pilot głosowy do komputera.</p>
+
+<h2>Codzienne uruchamianie</h2>
+<ol>
+<li>Na komputerze uruchom <code>start.bat</code> z folderu <code>C:\Users\usmat\source\repos\pocket-rig</code>. Okna nie zamykaj, możesz je zminimalizować.</li>
+<li>Na telefonie włącz tę samą sieć WiFi i otwórz Pocket Rig.</li>
+<li>Zielona kropka u góry oznacza połączenie.</li>
+</ol>
+<p>To wystarcza do wszystkiego poza rozmową z agentem w terminalu.</p>
+
+<h2>Rozmowa z agentem w terminalu</h2>
+<p>Potrzebna tylko wtedy, gdy chcesz mówić do sesji Claude Code, która pracuje nad projektem.</p>
+<ol>
+<li>Otwórz terminal i wpisz <code>cd C:\Users\usmat\source\repos\pocket-rig</code></li>
+<li>Wpisz <code>claude --continue</code>, żeby wrócić do ostatniej rozmowy, albo <code>claude</code>, żeby zacząć nową.</li>
+<li>W apce dotknij nazwy modelu w prawym górnym rogu i wybierz „Agent: …”.</li>
+<li>Powrót: w tym samym miejscu „Rozmawiaj z asystentem”.</li>
+</ol>
+<p>Zgody, o które pyta agent w terminalu, zatwierdzasz przy komputerze.</p>
+
+<h2>Pierwsze parowanie albo nowy telefon</h2>
+<ol>
+<li>Zainstaluj <code>pocket-rig.apk</code>.</li>
+<li>Uruchom <code>paruj.bat</code>. Pokaże kod QR ważny 5 minut. Włącza też serwer, więc nie zamykaj okna.</li>
+<li>W apce dotknij „Skanuj kod”.</li>
+</ol>
+<p>Nową wersję instaluj przez „Aktualizuj”. Odinstalowanie apki kasuje parowanie i makra.</p>
+
+<h2>Co działa bez AI i bez internetu</h2>
+<p>Telefon łączy się z komputerem przez domowe WiFi, a nie przez Anthropic. Router musi działać, internet nie musi.</p>
+<table>
+<tr><th>Funkcja</th><th>Bez Claude (koniec subskrypcji lub limitu)</th><th>Bez internetu</th></tr>
+<tr><td>Połączenie, RAM, procesor, karta graficzna</td><td>działa</td><td>działa</td></tr>
+<tr><td>Uruchamianie programów i gier, makra bez napisu „używa AI”</td><td>działa</td><td>działa; Steam i strony mogą same wymagać internetu</td></tr>
+<tr><td>Pilot, zrzuty ekranu, głośność, przełączanie okien</td><td>działa</td><td>działa</td></tr>
+<tr><td>Commity, lista agentów</td><td>działa</td><td>działa</td></tr>
+<tr><td>Głos na tekst, dyktowanie, komendy głosowe</td><td>działa</td><td>tylko z pobranym polskim rozpoznawaniem mowy; zawsze możesz pisać i dotykać makr</td></tr>
+<tr><td>Czytanie na głos</td><td>działa</td><td>działa, jeśli polski głos jest pobrany</td></tr>
+<tr><td>PL → angielski</td><td>nie działa</td><td>nie działa</td></tr>
+<tr><td>Pytania do asystenta, sterowanie przez AI, układanie nowych makr</td><td>nie działa</td><td>nie działa</td></tr>
+<tr><td>Wiadomości do agenta w terminalu</td><td>nie działa</td><td>nie działa</td></tr>
+</table>
+<p>Gdy AI jest niedostępne, telefon mówi o tym od razu. Wyczerpany limit odnawia się sam, a godzinę pokazuje kafelek „Limity”.</p>
+<p>Pocket Rig nie używa klucza API i usuwa go ze swoich ustawień, więc po końcu subskrypcji nie przełączy się na płatne API. Jeśli na koncie Claude włączysz płatne dodatkowe użycie, jego zasady obowiązują też tutaj.</p>
+<p>Mowa bez internetu: na telefonie wejdź w ustawienia rozpoznawania mowy Google i pobierz język polski. Nazwa tej opcji zależy od wersji Androida. Jeśli telefon zapyta, czy zostać w sieci WiFi bez internetu, wybierz „tak”.</p>
+
+<h2>Obsługa apki</h2>
+<ul>
+<li><b>Przesuń palcem w prawo</b> (od środka ekranu): Twoje makra. <b>W lewo</b>: Pilot, czytanie, ekrany, informacje. W Pilocie przesuwanie rusza myszką, więc najpierw dotknij „Zamknij Pilota”.</li>
+<li><b>Sterowanie PC</b> i <b>Pliki i wysyłanie</b>: wyłączniki dla asystenta. Nie dotyczą sesji w terminalu.</li>
+<li><b>STOP</b>: pojawia się, gdy AI steruje komputerem, i od razu je przerywa. Nie cofa tego, co już zrobiono.</li>
+<li><b>Głos na tekst</b>: pisze tam, gdzie jest kursor. Enter wciskasz osobnym przyciskiem.</li>
+<li>Pod wiadomością: ✓ jest na komputerze, ✓✓ doszło do Claude, ✗ nie doszło (dotknij, aby ponowić).</li>
+</ul>
+
+<h2>Makra</h2>
+<ul>
+<li><b>Samodzielnie</b>: lewy panel → Dodaj. Kroki łącz słowem „potem”, np. „otwórz discorda, potem poczekaj 5 sekund, potem przełącz na discord”.</li>
+<li><b>Z pomocą AI</b>: powiedz „zrób makro, które…”. AI raz układa kroki i pyta o zgodę, a potem wykonuje je już sam program, bez zużycia limitu.</li>
+<li>Napis „używa AI” na kafelku oznacza, że to makro za każdym razem zużywa limit.</li>
+<li>Makro otwiera programy, gry, strony i okna, wciska klawisze i wpisuje tekst. Nie klika myszą w wybrane miejsca.</li>
+<li><b>Przenoszenie</b>: przytrzymaj kafelek i przeciągnij go w inne miejsce albo na numer strony na dole. Przeciągnięcie do podświetlonej krawędzi ekranu przerzuca makro na drugi panel.</li>
+<li><b>Zmiana lub usunięcie</b>: trzymaj kafelek 5 sekund w jednym miejscu.</li>
+<li><b>Zamknięcie panelu</b>: przesuń palcem z powrotem albo użyj gestu cofania.</li>
+<li><b>Strony</b>: dotknij numeru na dole albo przesuń palcem po pasku z numerami. Jedna pusta strona zawsze czeka na zapas, razem do 20.</li>
+</ul>
+
+<h2>Gdy coś nie działa</h2>
+<table>
+<tr><th>Objaw</th><th>Co zrobić</th></tr>
+<tr><td>„Szukam komputera…”</td><td>Sprawdź, czy okno <code>start.bat</code> jest otwarte i czy telefon jest w tym samym WiFi, bez VPN.</td></tr>
+<tr><td>Nadal nie łączy, choć wcześniej działało</td><td>Router mógł zmienić adres komputera. W menu apki wybierz „Rozłącz z komputerem” i sparuj ponownie.</td></tr>
+<tr><td>„Port jest zajęty”</td><td>Serwer już działa w innym oknie. Zostaw tylko jedno.</td></tr>
+<tr><td>„Claude nie ma dostępu do konta”</td><td>W terminalu wpisz <code>claude</code>, a potem <code>/login</code>.</td></tr>
+<tr><td>Nowa funkcja nie działa po aktualizacji</td><td>Zamknij okno serwera i uruchom <code>start.bat</code> ponownie.</td></tr>
+</table>
+</body></html>
