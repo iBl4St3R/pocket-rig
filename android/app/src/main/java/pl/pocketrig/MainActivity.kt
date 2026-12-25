@@ -7,7 +7,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
@@ -68,7 +71,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -166,6 +168,23 @@ class MainActivity : ComponentActivity() {
     private var allowControl by mutableStateOf<Boolean?>(null) // null = PC jeszcze nie podał stanu
     private var allowWrite by mutableStateOf<Boolean?>(null)
     private var zoomed by mutableStateOf<Bitmap?>(null)
+    // Podgląd monitora na żywo
+    private var watching by mutableStateOf<Int?>(null)
+    private var watchId = 0 // odróżnia klatki bieżącego podglądu od spóźnionych z poprzedniego
+    private var frame by mutableStateOf<Bitmap?>(null)
+    private var screens by mutableIntStateOf(0)
+    private var watchError by mutableStateOf("")
+    private var turns by mutableIntStateOf(0) // obrót podglądu, co 90 stopni
+    private fun watch(screen: Int?) {
+        if (screen != watching) frame = null // po powrocie połączenia zostaje ostatni obraz
+        watching = screen; watchError = ""; watchId = (watchId + 1) % 256
+        command("watch", "screen" to (screen ?: 0), "id" to watchId)
+    }
+    private fun showFrame(id: Int, image: Bitmap?) {
+        if (id != watchId || watching == null) return
+        if (image != null) frame = image
+        command("watch_ok", "id" to id)
+    }
 
     private val scanner = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let { code ->
@@ -182,12 +201,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         model = prefs.getString("model", "haiku")!!
         readAloud = prefs.getBoolean("aloud", true); live = prefs.getBoolean("live", false)
-        keepOn = prefs.getBoolean("keepOn", false)
+        keepOn = prefs.getBoolean("keepOn", false); turns = prefs.getInt("turns", 0)
         manualMic = prefs.getBoolean("manualMic", false)
         themeBlue = prefs.getBoolean("themeBlue", true)
         if (!loadShortcuts("shortcuts", shortcuts)) shortcuts.addAll(listOf("Głos na tekst" to "uruchom głos na tekst", "PL → angielski" to "uruchom głos na angielski", "Discord" to "otwórz discorda", "Bugi IAC" to "wejdź na nexusa do import any car w sekcję bugów").map { Macro(it.first, it.second) })
         loadShortcuts("shortcutsRight", rightShortcuts)
-        link = Link(this, { online = it; if (it && pilot) refreshPreview(); if (!it) { mirror = false; stopVoiceText(); controlled = false; allowControl = null; allowWrite = null; busy.clear(); streams.clear(); approvals.clear() } }, ::receive)
+        link = Link(this, { online = it; if (it && pilot) refreshPreview(); if (it) watching?.let(::watch); if (!it) { mirror = false; stopVoiceText(); controlled = false; allowControl = null; allowWrite = null; busy.clear(); streams.clear(); approvals.clear() } }, ::receive, ::showFrame)
         voice = Voice(this, { heard = it }) { text, error ->
             listening = false; heard = ""
             if (voiceText) voiceResult(text, error)
@@ -288,6 +307,7 @@ class MainActivity : ComponentActivity() {
                 if (pilot) refreshPreview() else if (!voiceText) add(Entry(false, typed))
             }
             "preview" -> { val b = Base64.decode(m.getString("data"), Base64.DEFAULT); preview = BitmapFactory.decodeByteArray(b, 0, b.size); if (pilot) refreshPreview(350) }
+            "watch" -> if (m.getInt("id") == watchId) { screens = m.getInt("screens"); watchError = m.getString("error") }
             "receipt" -> logs.values.firstNotNullOfOrNull { l -> l.find { it.id == m.getString("id") } }?.let { it.state = m.getString("state"); if (it.state == "failed") working = null }
             "sent" -> busy[to] = "agent pracuje"
             "stats" -> stats = m
@@ -352,6 +372,7 @@ class MainActivity : ComponentActivity() {
             }
             LaunchedEffect(controlled, voiceText) { if (controlled || voiceText) closePanels() } // nie mogą zasłaniać STOP
         } else Box(Modifier.fillMaxSize().background(Bg).safeDrawingPadding()) { Pairing() }
+        watching?.let { LiveScreen(it) }
         if (voiceText) VoiceTextCard()
         pick?.let { PickList(it) }
         editing?.let { ShortcutDialog(it) }
@@ -479,7 +500,7 @@ class MainActivity : ComponentActivity() {
     }
     @Composable private fun Switches() {
         // Podczas mówienia ekran nie gaśnie nigdy, a z włączonym przyciskiem przez cały czas
-        val awake = keepOn || listening
+        val awake = keepOn || listening || watching != null
         LaunchedEffect(awake) { if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         val item: @Composable RowScope.(String, String, Color, Boolean, () -> Unit) -> Unit = { label, state, color, enabled, click ->
             Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Card).clickable(enabled) { click() }.padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -502,7 +523,7 @@ class MainActivity : ComponentActivity() {
     private class Tile(val icon: String, val name: String, val color: Color = Card, val enabled: Boolean = true, val note: String = "", val keepOpen: Boolean = false, val dot: Color? = null, val tap: () -> Unit)
 
     /** Polecenie z kafelka. W Pilocie tekst wpisałby się na komputerze, więc najpierw z niego wychodzimy. */
-    private fun order(text: String) { pilot = false; say(text) }
+    private fun order(text: String) { pilot = false; say(text, "macro") } // "macro": wykonuje komputer, także na karcie innego agenta
     private fun iconFor(text: String) = when {
         text.contains("angielski") -> "🌍"; text.contains("głos na tekst") -> "🎤"; text.contains("discord", true) -> "💬"; text.contains("lustro", true) -> "📱"
         text.contains("repo", true) || text.contains("folder", true) -> "📁"; text.contains("bug", true) -> "🐞"; text.contains("nexus", true) -> "🌐"; text.contains("steam", true) || text.contains("gr", true) -> "🎮"; else -> "⚡"
@@ -628,7 +649,7 @@ class MainActivity : ComponentActivity() {
             Tile(if (readAloud) "🔊" else "🔇", if (readAloud) "Czytanie wł." else "Czytanie wył.", if (readAloud) green else Card, keepOpen = true) { setAloud(!readAloud) },
             Tile("📡", if (live) "Na żywo wł." else "Na żywo wył.", if (live) green else Card, keepOpen = true) { switchLive(!live) },
             Tile("🪟", "Aktywne okno", enabled = online) { pilot = false; command("shot", "target" to "active") }) +
-            listOf("Ekran 1" to "1", "Ekran 2" to "2", "Ekran 3" to "3").map { (label, target) -> Tile("🖥️", label, enabled = online) { pilot = false; command("shot", "target" to target) } } +
+            (1..3).map { n -> Tile("🖥️", "Ekran $n na żywo", enabled = online) { pilot = false; watch(n) } } +
             listOf(Triple("🤖", "Agenci", "jacy agenci"), Triple("📦", "Commity", "nowe commity"), Triple("📊", "Limity", "usage")).map { (icon, label, text) -> Tile(icon, label, enabled = ready) { order(text) } } +
             Tile("📱", if (mirror) "Zamknij lustro" else "Lustro telefonu", if (mirror) green else Card, enabled = ready) { order("lustro telefonu") } +
             Tile("🎧", if (mirrorSound) "Dźwięk lustra: komputer" else "Dźwięk lustra: telefon", if (mirrorSound) green else Card, enabled = online, keepOpen = true) { command("mirror_sound", "on" to !mirrorSound) })
@@ -679,7 +700,7 @@ class MainActivity : ComponentActivity() {
                         false -> Text("Program tego nie zna, więc za każdym razem użyje AI.", color = Warn, fontSize = 13.sp)
                         null -> {}
                     }
-                    if (free[text.trim()] != null && ready) OutlinedButton({ editing = null; pageForAi = edit.page; order("Zrób makro" + (if (name.isBlank()) "" else " o nazwie " + name.trim()) + ": " + text.trim()) }) { Text("Niech AI ułoży makro (raz)") }
+                    if (free[text.trim()] != null && ready) OutlinedButton({ editing = null; pageForAi = edit.page; pilot = false; say("Zrób makro" + (if (name.isBlank()) "" else " o nazwie " + name.trim()) + ": " + text.trim()) }) { Text("Niech AI ułoży makro (raz)") }
                     if (old != null) TextButton({ edit.list.removeAll { it.id == old.id }; saveShortcuts(); editing = null }) { Text("Usuń makro", color = Color(0xFFFF7A70)) }
                 }
             },
@@ -799,15 +820,79 @@ class MainActivity : ComponentActivity() {
             confirmButton = { Button({ answer(true) }) { Text("Pozwól") } }, dismissButton = { TextButton({ answer(false) }) { Text("Odmów") } })
     }
 
+    /** Obraz do przybliżania dwoma palcami i przesuwania. image czytamy dopiero przy rysowaniu, więc nowa klatka nie przebudowuje ekranu. */
+    @Composable private fun Viewer(id: Any, turns: Int, modifier: Modifier, image: () -> Bitmap?) {
+        var scale by remember(id, turns) { mutableFloatStateOf(1f) }
+        var offset by remember(id, turns) { mutableStateOf(Offset.Zero) }
+        val side = turns % 2 == 1
+        val paint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
+        fun fit(b: Bitmap, w: Float, h: Float) = minOf(w / (if (side) b.height else b.width), h / (if (side) b.width else b.height))
+        // Obraz nie może uciec poza ekran
+        fun inside(b: Bitmap, w: Float, h: Float, o: Offset, zoom: Float): Offset {
+            val k = fit(b, w, h) * zoom
+            val x = maxOf(0f, ((if (side) b.height else b.width) * k - w) / 2); val y = maxOf(0f, ((if (side) b.width else b.height) * k - h) / 2)
+            return Offset(o.x.coerceIn(-x, x), o.y.coerceIn(-y, y))
+        }
+        Box(modifier.clipToBounds().pointerInput(id, turns) {
+            detectTransformGestures { centroid, pan, zoom, _ ->
+                val b = image() ?: return@detectTransformGestures
+                val w = size.width.toFloat(); val h = size.height.toFloat()
+                val next = (scale * zoom).coerceIn(1f, 12f)
+                val finger = centroid - Offset(w / 2, h / 2) // przybliżamy to, co jest między palcami
+                offset = inside(b, w, h, finger + pan - (finger - offset) * (next / scale), next)
+                scale = next
+            }
+        }.drawBehind {
+            val b = image() ?: return@drawBehind
+            val at = inside(b, size.width, size.height, offset, scale)
+            val k = fit(b, size.width, size.height) * scale
+            drawIntoCanvas {
+                val c = it.nativeCanvas
+                c.save()
+                c.translate(size.width / 2 + at.x, size.height / 2 + at.y); c.rotate(90f * turns); c.scale(k, k)
+                c.drawBitmap(b, -b.width / 2f, -b.height / 2f, paint)
+                c.restore()
+            }
+        })
+    }
+    @Composable private fun RowScope.BarButton(label: String, color: Color = Card, weight: Float = 1f, click: () -> Unit) =
+        Box(Modifier.weight(weight).height(52.dp).clip(RoundedCornerShape(14.dp)).background(color).clickable { click() }, Alignment.Center) { Text(label, color = Color.White, fontSize = 16.sp, maxLines = 1) }
+
+    /** Monitor komputera na żywo, na cały ekran. */
+    @Composable private fun LiveScreen(screen: Int) {
+        BackHandler { watch(null) }
+        var late by remember { mutableStateOf(false) }
+        val empty = frame == null
+        LaunchedEffect(screen, online, empty) { late = false; if (online && empty) { delay(8000); late = true } }
+        Column(Modifier.fillMaxSize().background(Color.Black).clickable(remember { MutableInteractionSource() }, null) {}.safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp)) {
+            if (controlled) Button({ command("stop") }, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(Color(0xFFC62828), Color.White)) { Text("STOP: AI steruje komputerem", fontSize = 18.sp) }
+            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                Viewer(screen, turns, Modifier.fillMaxSize()) { frame }
+                val note = when {
+                    !online -> "Szukam komputera…"
+                    watchError.isNotEmpty() -> watchError
+                    late -> "Komputer nie wysyła obrazu. Uruchom na nim ponownie serwer Pocket Rig."
+                    empty -> "Łączę z ekranem $screen…"
+                    else -> ""
+                }
+                if (note.isNotEmpty()) Text(note, Modifier.clip(RoundedCornerShape(12.dp)).background(Card).padding(14.dp), Color.White, textAlign = TextAlign.Center)
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                if (screens > 1) for (n in 1..screens) BarButton("$n", if (n == screen) green else Card, 0.6f) { if (n != screen) watch(n) }
+                BarButton("⟳ Obróć", weight = 1.5f) { turns = (turns + 1) % 4; prefs.edit().putInt("turns", turns).apply() }
+                BarButton("Zamknij", Color(0xFF5C3A1F), 1.4f) { watch(null) }
+            }
+        }
+    }
     @Composable private fun Zoom(b: Bitmap) {
-        var scale by remember(b) { mutableFloatStateOf(1f) }
-        var offset by remember(b) { mutableStateOf(Offset.Zero) }
+        var turned by remember(b) { mutableIntStateOf(0) }
         BackHandler { zoomed = null }
-        Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(b) {
-            detectTransformGestures { _, pan, zoom, _ -> scale = (scale * zoom).coerceIn(1f, 12f); offset = if (scale == 1f) Offset.Zero else offset + pan }
-        }) {
-            Image(b.asImageBitmap(), "Zrzut ekranu", Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }, contentScale = ContentScale.Fit)
-            TextButton({ zoomed = null }, Modifier.align(Alignment.TopEnd).safeDrawingPadding()) { Text("Zamknij") }
+        Column(Modifier.fillMaxSize().background(Color.Black).clickable(remember { MutableInteractionSource() }, null) {}.safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp)) {
+            Viewer(b, turned, Modifier.weight(1f).fillMaxWidth()) { b }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                BarButton("⟳ Obróć") { turned = (turned + 1) % 4 }
+                BarButton("Zamknij", Color(0xFF5C3A1F)) { zoomed = null }
+            }
         }
     }
 }

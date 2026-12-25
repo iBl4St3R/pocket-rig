@@ -129,7 +129,7 @@ function lineProcess(script, label, ...args) {
     proc.on('exit', lost); proc.on('error', lost); proc.stdin.on('error', lost);
   };
   return {
-    stop: () => current?.proc.kill(),
+    stop() { const old = current; current = null; old?.proc.kill(); }, // następne pytanie uruchomi nowy proces
     ask(line) {
       if (!current) start();
       const me = current;
@@ -145,7 +145,14 @@ function lineProcess(script, label, ...args) {
 const shots = lineProcess('shot.ps1', 'Zrzut ekranu się nie udał');
 const frames = lineProcess('windows.ps1', 'Sterowanie oknem się nie udało', 'serve');
 const eyes = lineProcess('see.ps1', 'Odczyt okna się nie udał');
-export const stopHelpers = () => { shots.stop(); eyes.stop(); frames.stop(); };
+const film = lineProcess('shot.ps1', 'Podgląd na żywo się nie udał'); // osobny proces, żeby podgląd nie blokował zrzutów
+/** Klatka podglądu. seen: wersja, którą telefon już ma; jpg = null, gdy obraz się nie zmienił. */
+export async function frame(screen, seen = 0) {
+  const [screens, version, data] = (await film.ask(`live ${screen} ${seen}`)).split(' ');
+  return { screens: Number(screens), version: Number(version), jpg: data ? Buffer.from(data, 'base64') : null };
+}
+export const stopFrames = () => film.stop();
+export const stopHelpers = () => { film.stop(); shots.stop(); eyes.stop(); frames.stop(); };
 export const screenshot = async (target, maxWidth) => (await capture(target, maxWidth)).jpg;
 export async function capture(target = '1', maxWidth = 0) {
   const t = String(target);

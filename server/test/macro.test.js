@@ -30,7 +30,7 @@ test('folder projektu', () => {
   for (const t of ['otwórz folder ..', 'otwórz repozytorium nieistniejące', 'otwórz folder C:/Windows']) assert.equal(p(t), null, t);
 });
 test('lustro telefonu', () => {
-  for (const t of ['lustro telefonu', 'Otwórz lustro telefonu', 'włącz mirror']) assert.equal(p(t)?.[0].kind, 'mirror', t);
+  for (const t of ['lustro telefonu', 'Otwórz lustro telefonu', 'włącz mirror', 'pokaż telefon na komputerze']) assert.equal(p(t)?.[0].kind, 'mirror', t);
   assert.deepEqual(['lustro telefonu', 'otwórz lustro', 'zamknij lustro telefonu'].map((t) => p(t)[0].action), [undefined, 'open', 'close']);
   assert.equal(pickPhone('List of devices attached\nemulator-5554\tdevice\nZY22\tdevice\n').serial, 'ZY22');
   assert.match(pickPhone('List of devices attached\nZY22\tunauthorized\n').problem, /Zezwól/);

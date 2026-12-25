@@ -27,7 +27,8 @@ try {
   check('bez tokenu odrzucone', await new Promise((r) => { bad.on('error', () => r(true)); bad.on('open', () => r(false)); }));
   const ws = new WebSocket(`wss://127.0.0.1:${port}/ws`, { rejectUnauthorized: false, headers: { Authorization: 'Bearer ' + body.token } });
   const got = []; let allow = true;
-  ws.on('message', (d) => { const m = JSON.parse(d); got.push(m); if (m.type === 'approval') ws.send(JSON.stringify({ type: 'approve', id: m.id, allow })); });
+  const films = [];
+  ws.on('message', (d, binary) => { if (binary) { films.push(d); return ws.send(JSON.stringify({ type: 'watch_ok', id: d[0] })); } const m = JSON.parse(d); got.push(m); if (m.type === 'approval') ws.send(JSON.stringify({ type: 'approve', id: m.id, allow })); });
   await new Promise((r) => ws.on('open', r));
   const say = async (text) => { got.length = 0; const t = Date.now(); ws.send(JSON.stringify({ type: 'say', id: 't' + t, text, model: 'haiku' })); const r = await wait(() => got.find((m) => m.type === 'reply')); return { text: r?.text || 'BRAK ODPOWIEDZI', ms: Date.now() - t, got: [...got] }; };
   let r = await say('ile ramu jest zajęte'); check('RAM', /gigabajt/.test(r.text), `${r.ms}ms ${r.text}`);
@@ -35,6 +36,7 @@ try {
   r = await say('wejdź na nexusa do blastcore w sekcję bugów'); check('Nexus', /BlastCoreOS, bugi/.test(r.text), `${r.ms}ms ${r.text}`);
   r = await say('jacy agenci są włączeni'); check('agenci', /Działa/.test(r.text), `${r.ms}ms`);
   r = await say('pokaż ekran'); const im = await wait(() => got.find((m) => m.type === 'image')); check('zrzut', im?.data.length > 10_000, `${r.ms}ms`);
+  { ws.send(JSON.stringify({ type: 'watch', screen: 1, id: 9 })); const f = await wait(() => films[0], 10_000); check('podgląd na żywo', f?.[0] === 9 && f[1] === 0xFF && f[2] === 0xD8 && got.find((m) => m.type === 'watch')?.screens >= 1, `${f?.length} B`); ws.send(JSON.stringify({ type: 'watch', screen: 0, id: 10 })); await new Promise((r) => setTimeout(r, 500)); const n = films.length; await new Promise((r) => setTimeout(r, 1000)); check('podgląd zatrzymany', films.length === n); }
   r = await say('Jaką stronę przed chwilą otwarto? Podaj numer moda.'); check('Claude zna kontekst, zły klucz API pominięty', /16/.test(r.text), `${r.ms}ms ${r.text}`);
   check('usage z subskrypcji', !!r.got.find((m) => m.type === 'usage'));
   r = await say('Uruchom program Factorio, a potem powiedz tylko: zrobione'); check('narzędzia rig bez pytania', r.got.some((m) => m.tool === 'launch_app') && !r.got.some((m) => m.type === 'approval'), `${r.ms}ms ${r.text}`);

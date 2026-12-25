@@ -1,6 +1,8 @@
 package pl.pocketrig
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -14,6 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONObject
 import java.io.IOException
 import java.security.MessageDigest
@@ -24,7 +27,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
 /** Szyfrowane połączenie z PC. Ufa wyłącznie certyfikatowi, którego odcisk był w kodzie QR. */
-class Link(context: Context, private val onState: (Boolean) -> Unit, private val onMessage: (JSONObject) -> Unit) {
+class Link(context: Context, private val onState: (Boolean) -> Unit, private val onMessage: (JSONObject) -> Unit, private val onFrame: (Int, Bitmap?) -> Unit) {
     private val prefs = context.getSharedPreferences("rig", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private var client: OkHttpClient? = null
@@ -93,6 +96,12 @@ class Link(context: Context, private val onState: (Boolean) -> Unit, private val
             private fun lost(ws: WebSocket) = ifCurrent(ws) { onState(false); main.removeCallbacks(retry); main.postDelayed(retry, 2500) }
             override fun onOpen(webSocket: WebSocket, response: Response) = ifCurrent(webSocket) { onState(true) }
             override fun onMessage(webSocket: WebSocket, text: String) { val m = JSONObject(text); ifCurrent(webSocket) { onMessage(m) } }
+            // Klatka podglądu: numer podglądu i JPEG. Dekodowanie tutaj, poza wątkiem ekranu.
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (bytes.size < 2) return
+                val image = bytes.toByteArray().let { BitmapFactory.decodeByteArray(it, 1, it.size - 1) }?.apply { setHasMipMap(true) } // ostrzejszy tekst po zmniejszeniu
+                ifCurrent(webSocket) { onFrame(bytes[0].toInt() and 0xFF, image) }
+            }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); lost(webSocket) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket)
         })

@@ -14,6 +14,7 @@ import { serverDir, config, dataDir, readData, writeData, version } from './conf
 import { certificate, newPairingCode, redeem, authorized, hasDevices, isLocal } from './security.js';
 import * as pc from './pc.js';
 import * as input from './input.js';
+import { startWatch, stopWatch, shown } from './watch.js';
 import { needsControl, continuesChat, startsVoiceText, startsVoiceEnglish, endsVoiceText, parseMode, parseDictation, matchWindow, matchApp, norm } from './commands.js';
 import { Assistant, Translator, deliver, warmCourier, stopCourier, helperSessions, UsageReader } from './claude.js';
 
@@ -279,8 +280,10 @@ async function quick(cmd) {
   }
 }
 
-async function handle(msg) {
+async function handle(msg, ws) {
   switch (msg.type) {
+    case 'watch': return msg.screen ? startWatch(ws, msg.screen, msg.id) : stopWatch(ws); // screen 0 = koniec podglądu
+    case 'watch_ok': return shown(ws, msg.id);
     case 'say': {
       const text = String(msg.text || '').trim().slice(0, 8000);
       if (!text) return;
@@ -338,7 +341,7 @@ async function handle(msg) {
     case 'macro': {
       const text = String(msg.text || '').trim().slice(0, 500);
       const steps = !dictation && !voiceMode && resolve(text);
-      if (!steps) return handle({ ...msg, type: 'say' }); // tego program nie umie: idzie do AI
+      if (!steps) return handle({ ...msg, type: 'say' }, ws); // tego program nie umie: idzie do AI
       receipt(msg.id, 'received');
       return runMacro(steps);
     }
@@ -399,9 +402,9 @@ server.on('upgrade', (req, socket, head) => {
     outbox.splice(0).forEach(one);
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
-    ws.on('close', () => { clients.delete(ws); if (!clients.size) { if (assistant.control?.on) assistant.stop(); assistant.denyAll(); dictation = null; if (voiceMode) setVoiceMode(false); } });
+    ws.on('close', () => { stopWatch(ws); clients.delete(ws); if (!clients.size) { if (assistant.control?.on) assistant.stop(); assistant.denyAll(); dictation = null; if (voiceMode) setVoiceMode(false); } });
     ws.on('message', async (data) => {
-      try { await handle(JSON.parse(data)); } catch (e) { console.error(e.message); reply('Nie udało się: ' + e.message); }
+      try { await handle(JSON.parse(data), ws); } catch (e) { console.error(e.message); reply('Nie udało się: ' + e.message); }
     });
   });
 });

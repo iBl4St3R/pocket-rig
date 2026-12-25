@@ -69,6 +69,7 @@ export function step(raw, ctx) {
     const page = STEAM.find(([re]) => re.test(t));
     if (page) return { kind: 'app', app: { name: page[2], target: 'steam://' + page[1] } };
   }
+  if (/^(prosze )?(otworz|odpal|wlacz|uruchom|pokaz|wyswietl)( mi)?( moj)? telefon na (komputerze|monitorze|pc)$/.test(t)) return { kind: 'mirror', action: 'open' };
   if (/^(prosze )?((otworz|odpal|wlacz|uruchom|pokaz)( mi)? )?(lustro|mirror|ekran)( mojego)? telefonu( na komputerze)?$|^(prosze )?((otworz|odpal|wlacz|uruchom|pokaz)( mi)? )?(lustro|mirror)$/.test(t)) return { kind: 'mirror', action: /^(prosze )?(otworz|odpal|wlacz|uruchom|pokaz)/.test(t) ? 'open' : undefined };
   if (/^(prosze )?(zamknij|wylacz|schowaj)( mi)? (lustro|mirror)( telefonu)?$/.test(t)) return { kind: 'mirror', action: 'close' };
   if (/^(prosze )?(zamknij|pozamykaj)( mi)?( (wszystkie|caly))?( (moje|otwarte))*( (foldery|okna folderow|okna eksploratora|eksplorator|eksploratora|explorer))( (plikow|windows|w calosci|caly))*$/.test(t)) return { kind: 'folders' };

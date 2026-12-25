@@ -1,4 +1,4 @@
-# Wiedza o projekcie (stan z 2026-12-25, apka 1.28, serwer 1.1.0)
+# Wiedza o projekcie (stan z 2026-12-25, apka 1.29, serwer 1.2.0)
 
 ## Serwer (`server/src`)
 - `index.js`: połączenia WSS, `handle()` (wiadomości z telefonu), `quick()` (polecenia bez AI), `runMacro()`, karty agentów, relacja na żywo.
@@ -8,6 +8,7 @@
 - `tools.js`: rozpoznawanie YouTube, zrzutów, edycji, przewijania oraz własne polecenia (`commands.json` w danych). `run.js`: `execute()`, wykonanie kroków niezależnych od telefonu; `quick()` obsługuje tylko resztę.
 - **Agent w terminalu: zamiast pisać skrypty, użyj `node rig.mjs "polecenie"`** w `server` (`--plan` tylko pokazuje kroki). Działa na prawdziwym ekranie, więc na prośbę użytkownika. Szanuje wyłącznik „Sterowanie PC”.
 - `claude.js`: `Assistant` (domyślnie Haiku), `Translator`, `Courier` (listonosz), `UsageReader` (limity).
+- `watch.js`: podgląd monitora na żywo. Telefon wysyła `watch` (`screen`, 0 = koniec; `id` 0–255), serwer odsyła klatki binarne: bajt `id` + JPEG, a telefon potwierdza każdą przez `watch_ok` (najwyżej 2 niepotwierdzone). Klatki robi osobny proces `shot.ps1` poleceniem `live`, ok. 35 ms na klatkę 3440x1440, 150–300 KB; działa tylko, gdy ktoś ogląda.
 - `mirror.js`: lustro telefonu (scrcpy). `control.js`, `limits.js`: sterowanie przez AI i wyłączniki. `security.js`: parowanie, certyfikat.
 - Dane: `%LOCALAPPDATA%\pocket-rig` (`devices.json`, `session.json`, `mode.json`, `usage.json`, `mirror.json`). Makro na telefon: zapisz `phone-macros.json` jako `[{"name","text"}]` (nazwa do 20 znaków); serwer sprawdza co 3 s.
 - Zmienne do testów: `POCKET_RIG_DRY`, `POCKET_RIG_DATA`, `POCKET_RIG_PORT`, `POCKET_RIG_TEST_CODE`, `POCKET_RIG_AGENTS` (JSON z udawanymi sesjami albo `@plik`).
@@ -29,6 +30,7 @@ Odczyt przez eksperymentalną metodę SDK `usage_EXPERIMENTAL_…` (to samo co `
 - Lustro po Wi-Fi: numer telefonu jest w `mirror.json`, adres z mDNS, łączymy się tylko z tym telefonem. Wymaga debugowania bezprzewodowego.
 - Vivaldi: karty przełącza Ctrl+PageUp, a nie Ctrl+1 ani UI Automation. Aktywną kartę widać tylko w tytule okna. Przed każdym klawiszem sprawdzaj, czy okno jest na wierzchu.
 - Vivaldi użytkownika nie ma skrótu do przywracania karty (sprawdzone 2026-12-25), więc „przywróć kartę” nie działa, dopóki użytkownik nie ustawi Ctrl+Shift+T. Program to wykrywa i mówi.
+- Kafelki wysyłają `macro`, nie `say`. `say` na karcie innego agenta idzie do niego, więc do 1.28 lustro z kafelka tam nie działało, a bez AI nie działo się nic.
 - Na karcie Pocket Rig polecenia bez AI przechwytują wypowiedź przed agentem. Dlatego samo „cofnij” i „zapisz” celowo nie są poleceniami.
 - Pierwszy film z YouTube czytamy z kodu strony (`firstVideo`). Gdy YouTube go zmieni, otwiera się lista wyników.
 - Pliki `.ps1` muszą mieć UTF-8 z BOM (PowerShell 5.1).
@@ -45,7 +47,7 @@ Agent w terminalu może sprawdzić stan telefonu użytkownika, gdy działa debug
 - Bateria: `dumpsys battery` (temperatura w dziesiątych stopnia), zużycie od ładowania: `dumpsys batterystats --charged`, nazwa z UID: `pm list packages --uid 10XXX` (u0a426 = 10426). Przegrzanie: `dumpsys thermalservice`, 0 = w normie.
 - Awarie wszystkich aplikacji: `dumpsys dropbox`, szczegóły: `dumpsys dropbox --print data_app_crash` (też `data_app_anr`, `data_app_native_crash`).
 - Nasza apka: `dumpsys activity exit-info pl.pocketrig` (czemu się zamknęła), `logcat -d --uid=UID '*:W'`, `logcat -b crash -d`, płynność: `dumpsys gfxinfo pl.pocketrig`.
-- Plik na telefon (po zgodzie): `push` do `/sdcard/Download/`, potem porównaj `sha256sum`.
+- Plik na telefon (po zgodzie): `push` do `/sdcard/Download/`, potem porównaj `sha256sum` i odśwież spis: `content call --uri content://media --method scan_file --arg /storage/emulated/0/Download/PLIK`. Bez tego plik może zostać z `is_pending=1` i nie widać go w Pobranych (zdarzyło się z 1.29).
 - Nie próbowano: zrzut ekranu telefonu użytkownika (`exec-out screencap -p`), klikanie, odczyt SMS-ów.
 
 ## Budowanie i testy
@@ -70,6 +72,7 @@ Agent w terminalu może sprawdzić stan telefonu użytkownika, gdy działa debug
 - Ręczny mikrofon (`manualMic`): Android dzieli mowę na fragmenty, więc sprawdzić, czy przy długich przerwach nie gubi słów i nie piszczy.
 - „Zamknij wszystkie karty” nowym sposobem w prawdziwej przeglądarce.
 - Kopiowanie zrzutu do schowka (zapis do pliku sprawdzony), „wklej”, „znajdź na stronie” i odtworzenie filmu przez „puść”.
+- Podgląd monitora na żywo na prawdziwym telefonie: płynność po Wi-Fi i nagrzewanie (na emulatorze działa, też przybliżanie i powrót po zerwaniu połączenia).
 - Dźwięk lustra w telefonie i po przełączeniu na komputer.
 - Płynność lustra po Wi-Fi i polskie litery w lustrze.
 - Mikrofon po zmianach z 1.19 (kończy po 2,5 s ciszy, na pierwsze słowo czeka 6 s).
