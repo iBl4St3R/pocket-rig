@@ -17,7 +17,7 @@ Funkcje opisuje `README.md`. Zanim zmienisz kod albo coś przetestujesz, przeczy
 - Testy nie klikają, nie piszą i nie otwierają okien na ekranie użytkownika (`POCKET_RIG_DRY=1`).
 - Na telefonie niczego nie instaluj i nie zmieniaj bez zgody. Przy adb zawsze podawaj `-s`, nigdy `-e` (patrz `WIEDZA.md`).
 - Nie zamykaj programów, których sam nie uruchomiłeś. Serwer uruchamia ponownie użytkownik (`start.bat`).
-- `komunikaty-dla-agenta.md` to plik użytkownika. Bez commitów i wysyłania, o ile nie poprosi (projekt nie jest teraz repozytorium git).
+- `komunikaty-dla-agenta.md` to plik użytkownika. Bez commitów i wysyłania, o ile nie poprosi (repozytorium git: gałąź `main`, prywatne na GitHubie).
 
 ## Po zmianach
 1. W `server`: `node --test` i `node e2e.mjs <pusty katalog>` (można równolegle).
