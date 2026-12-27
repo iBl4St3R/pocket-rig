@@ -10,7 +10,7 @@ const probe = path.join(dir, 'probe.txt');
 const probe2 = path.join(dir, 'drugi.txt');
 fs.rmSync(probe, { force: true });
 process.env.POCKET_RIG_DATA = dir;
-const srv = spawn(process.execPath, ['src/index.js', '--pair'], { env: { ...process.env, POCKET_RIG_PORT: port, POCKET_RIG_DRY: '1', POCKET_RIG_TEST_CODE: '1', ANTHROPIC_API_KEY: 'celowo-bledny-klucz' } });
+const srv = spawn(process.execPath, ['src/index.js', '--pair'], { env: { ...process.env, POCKET_RIG_PORT: port, POCKET_RIG_DRY: '1', POCKET_RIG_TEST_CODE: '1', POCKET_RIG_MODS: JSON.stringify([{ id: 'gra/7', name: 'OXL', downloads: 100 }, { id: 'gra/2', name: 'Konsola', downloads: 250 }]), ANTHROPIC_API_KEY: 'celowo-bledny-klucz' } });
 let out = ''; let link;
 srv.stdout.on('data', (d) => { out += d; }); srv.stderr.on('data', (d) => { out += d; });
 let failed = 0;
@@ -31,6 +31,8 @@ try {
   ws.on('message', (d, binary) => { if (binary) { films.push(d); return ws.send(JSON.stringify({ type: 'watch_ok', id: d[0] })); } const m = JSON.parse(d); got.push(m); if (m.type === 'approval') ws.send(JSON.stringify({ type: 'approve', id: m.id, allow })); });
   await new Promise((r) => ws.on('open', r));
   const say = async (text) => { got.length = 0; const t = Date.now(); ws.send(JSON.stringify({ type: 'say', id: 't' + t, text, model: 'haiku' })); const r = await wait(() => got.find((m) => m.type === 'reply')); return { text: r?.text || 'BRAK ODPOWIEDZI', ms: Date.now() - t, got: [...got] }; };
+  { const m = await wait(() => got.find((m) => m.type === 'reply'), 5000); const f = path.join(dir, 'mods.json'); check('pobrania modów po wejściu', /Zapamiętałem.*350/.test(m?.text), m?.text); fs.writeFileSync(f, JSON.stringify({ counts: { 'gra/7': 95, 'gra/2': 248 }, gained: {} })); }
+  { got.length = 0; ws.send(JSON.stringify({ type: 'say', text: 'moje mody' })); const m = await wait(() => got.find((m) => m.type === 'reply'), 5000); const l = got.find((m) => m.type === 'pick'); check('lista modów', /sprawdzenia: 7\./.test(m?.text) && l?.items.join('|') === 'Konsola: 250 (+2)|OXL: 100 (+5)', m?.text); got.length = 0; ws.send(JSON.stringify({ type: 'open_mod', name: l?.items[1] })); check('strona moda z listy', /Otwieram: OXL/.test((await wait(() => got.find((m) => m.type === 'reply'), 3000))?.text)); }
   let r = await say('ile ramu jest zajęte'); check('RAM', /gigabajt/.test(r.text), `${r.ms}ms ${r.text}`);
   check('potwierdzenie odbioru', r.got.some((m) => m.type === 'receipt' && m.state === 'received'));
   r = await say('wejdź na nexusa do blastcore w sekcję bugów'); check('Nexus', /BlastCoreOS, bugi/.test(r.text), `${r.ms}ms ${r.text}`);

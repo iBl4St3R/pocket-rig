@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse, norm, simplify, matchApp, startsVoiceText, startsVoiceEnglish } from './commands.js';
 import { toolStep } from './tools.js';
+import { asksForMods } from './mods.js';
 
 const STEAM = [[/\bznajom\w*/, 'open/friends', 'znajomi na Steamie'], [/\bbibliote\w*/, 'open/games', 'biblioteka Steam'], [/\bpobiera\w*/, 'open/downloads', 'pobieranie na Steamie'], [/\bsklep\w*/, 'store', 'sklep Steam']];
 // Tylko foldery projektów z reposDir, dopasowane po nazwie: "pocket rig" = pocket-rig
@@ -59,6 +60,7 @@ export function step(raw, ctx) {
   const t = norm(raw);
   const tool = toolStep(raw);
   if (tool) return tool;
+  if (asksForMods(simplify(t))) return { kind: 'mods' };
   const web = browserStep(raw, simplify(t), ctx);
   if (web) return web;
   const url = /^(?:(?:otwórz|wejdź na)\s+)?(https?:\/\/\S+|steam:\/\/(?:rungameid\/\d+|open\/[a-z]+|store\/?\d*|nav\/[a-z\/]+))$/iu.exec(raw.trim());
@@ -95,7 +97,7 @@ export function plan(text, ctx) {
 // "zrób makro, które...": układa je AI, raz
 export const asksForMacro = (raw) => { const t = norm(raw); return /\b(potrzebuj\w*|chce|zrob|stworz|utworz|zapisz|dodaj|uloz|przygotuj|nagraj|zmien|popraw|nowe)\b.{0,30}\bmakr\w*/.test(t) && !/\bagen(t|ta|towi)\b/.test(t); };
 // Co dokładnie zrobi krok: pokazywane przed zapisaniem makra
-const NAMES = { stats: 'pokaże RAM i procesor', gpu: 'pokaże kartę graficzną', usage: 'pokaże limity', agents: 'pokaże agentów', commits: 'pokaże commity', browser: 'otworzy przeglądarkę', desktop: 'pokaże pulpit', folders: 'zamknie wszystkie otwarte foldery', close_tabs: 'zamknie wszystkie karty przeglądarki i zostawi czyste Google', mirror: 'otworzy lub zamknie ekran telefonu na komputerze', repos: 'pokaże na telefonie listę repozytoriów do wyboru', new: 'zacznie nową rozmowę' };
+const NAMES = { mods: 'pokaże moje mody i nowe pobrania', stats: 'pokaże RAM i procesor', gpu: 'pokaże kartę graficzną', usage: 'pokaże limity', agents: 'pokaże agentów', commits: 'pokaże commity', browser: 'otworzy przeglądarkę', desktop: 'pokaże pulpit', folders: 'zamknie wszystkie otwarte foldery', close_tabs: 'zamknie wszystkie karty przeglądarki i zostawi czyste Google', mirror: 'otworzy lub zamknie ekran telefonu na komputerze', repos: 'pokaże na telefonie listę repozytoriów do wyboru', new: 'zacznie nową rozmowę' };
 export const describe = (s) => NAMES[s.kind] ?? {
   tab: () => ({ close_tab: 'zamknie kartę', reopen_tab: 'przywróci kartę', next_tab: 'następna karta', previous_tab: 'poprzednia karta', forward: 'następna strona' })[s.key], window: () => (s.action === 'close' ? 'zamknie okno' : 'zminimalizuje okno') + (s.query ? ': ' + s.query : ''),
   app: () => 'uruchomi: ' + s.app.name, url: () => 'otworzy stronę: ' + s.name, wait: () => `poczeka ${s.seconds} s`, focus: () => 'przełączy na: ' + s.query, search: () => 'wyszuka: ' + s.text,

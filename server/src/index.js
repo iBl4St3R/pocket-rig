@@ -14,6 +14,8 @@ import { serverDir, config, dataDir, readData, writeData, version } from './conf
 import { certificate, newPairingCode, redeem, authorized, hasDevices, isLocal } from './security.js';
 import * as pc from './pc.js';
 import * as input from './input.js';
+import { addWaker, tickWakers, wakeCount, wakeSockets } from './wake.js';
+import { checkMods, modPage } from './mods.js';
 import { startWatch, stopWatch, shown } from './watch.js';
 import { needsControl, continuesChat, startsVoiceText, startsVoiceEnglish, endsVoiceText, parseMode, parseDictation, matchWindow, matchApp, norm } from './commands.js';
 import { Assistant, Translator, deliver, warmCourier, stopCourier, helperSessions, UsageReader } from './claude.js';
@@ -44,9 +46,9 @@ async function watchAgent({ to, at }) {
 function watch({ id, name }, at) {
   if (watched.has(id)) { watched.get(id).push(at); return; }
   watched.set(id, [at]);
-  const deliverAnswer = (text) => {
+  const deliverAnswer = (text, at) => {
     done.push(`agent ${name} odpowiedział: ${text.slice(0, 1500)}`);
-    const msg = { type: 'reply', tab: id, from: direct?.id === id ? '' : name, text: text.slice(0, 6000), speak: true };
+    const msg = { type: 'reply', tab: id, at, from: direct?.id === id ? '' : name, text: text.slice(0, 6000), speak: true };
     if (!send(msg)) outbox.push(msg);
   };
   const timer = setInterval(() => {
@@ -55,7 +57,7 @@ function watch({ id, name }, at) {
     try { answer = pc.agentAnswer(id, times[0]); } catch (e) { console.error(e.message); }
     if (answer) {
       answered.set(id, answer.at);
-      deliverAnswer(answer.text);
+      deliverAnswer(answer.text, answer.at);
       watched.set(id, times.filter((t) => t > answer.at)); // jedna odpowiedź na kilka wiadomości = jeden raz
     } else if (Date.now() - times.at(-1) > ANSWER_LIMIT) {
       deliverAnswer('Agent nie skończył w ciągu 30 minut. Zapytaj później, co robi.');
@@ -76,9 +78,14 @@ async function refreshAgents() {
   agentList = list;
   if (changed) send({ type: 'agents', list });
 }
-setInterval(() => { if (clients.size) refreshAgents().catch((e) => console.error('Agenci:', e.message)); }, 2500);
+setInterval(() => { if (clients.size || wakeCount()) refreshAgents().then(() => tickWakers(agentList, pc.worksInBackground)).catch((e) => console.error('Agenci:', e.message)); }, 2500);
 function sendHistory(to = send) {
-  if (direct) try { to({ type: 'history', tab: direct.id, items: pc.agentHistory(direct.id) }); } catch (e) { console.error('Historia:', e.message); }
+  if (direct) try {
+    const items = pc.agentHistory(direct.id);
+    to({ type: 'history', tab: direct.id, items });
+    // Relacja rusza dokładnie od tego miejsca, żeby między historią a nią nic nie zginęło
+    live = { id: direct.id, since: items.at(-1)?.at ?? Date.now(), from: Date.now() };
+  } catch (e) { console.error('Historia:', e.message); }
 }
 /** quiet: przełączenie dotknięciem karty, bez komunikatu */
 function setMode(agent, quiet = false) {
@@ -92,20 +99,19 @@ function setMode(agent, quiet = false) {
   return reply(direct ? `Rozmawiasz teraz bezpośrednio z agentem ${direct.name}.` : 'Wracam do asystenta.');
 }
 // Relacja na żywo: telefon czyta, co robi agent, z którym rozmawia
-let live = null; // { id, since } śledzonej sesji
-let liveOn = false;
+let live = null; // { id, since, from }: śledzona sesja, od której chwili, kiedy zaczęto
 const answered = new Map(); // id sesji -> czas odpowiedzi już wysłanej zwykłą drogą
 setInterval(() => {
   if (!clients.size || !direct) { live = null; return; }
-  if (live?.id !== direct.id) live = { id: direct.id, since: Date.now() };
+  if (live?.id !== direct.id) live = { id: direct.id, since: Date.now(), from: Date.now() };
   try {
     for (const p of pc.agentProgress(live.id, live.since)) {
       live.since = Math.max(live.since, p.at);
       // Końcową odpowiedź na wiadomość z telefonu wysyła watch()
       if (p.final && (watched.has(live.id) || answered.get(live.id) === p.at)) continue;
-      // Bez relacji pokazujemy po cichu tylko odpowiedzi na to, co wpisano w samym terminalu
-      if (!liveOn) { if (p.final) send({ type: 'reply', tab: live.id, text: p.text, speak: false }); continue; }
-      send({ type: 'live', tab: live.id, text: p.text, english: p.english, step: !!p.step, final: !!p.final });
+      if (p.step && p.at < live.from) continue; // dawna czynność, agent robi już co innego
+      // Wszystko trafia do czatu; czy czytać na głos, decyduje telefon przełącznikiem „Na żywo”
+      send({ type: 'live', tab: live.id, at: p.at, text: p.text, english: p.english, step: !!p.step, final: !!p.final });
     }
   } catch (e) { console.error('Relacja:', e.message); }
 }, 1500);
@@ -277,7 +283,26 @@ async function quick(cmd) {
     case 'new': assistant.newConversation(); done = []; return reply('Zaczynamy nową rozmowę.');
     case 'repos': return send({ type: 'pick', title: 'Otwórz repozytorium', action: 'open_repo', items: repoList(config) });
     case 'mirror': return reply(await mirror(cmd.action));
+    case 'mods': {
+      const r = await checkMods();
+      done.push('pokazano pobrania modów: ' + r.text);
+      send({ type: 'pick', title: `Moje mody: ${r.total} pobrań`, action: 'open_mod', items: r.rows });
+      return reply(r.text);
+    }
   }
+}
+
+/** Po wejściu do apki: mówi, ile przybyło pobrań. Bez nowych milczy, bo telefon łączy się też po każdym zerwaniu Wi-Fi. */
+async function announceMods(ws, unreadChars) {
+  if (process.env.POCKET_RIG_DRY && !process.env.POCKET_RIG_MODS) return;
+  // Lektor przerywa poprzedni tekst, więc najpierw niech doczyta zaległe odpowiedzi (ok. 14 znaków na sekundę)
+  await sleep(1500 + Math.min(unreadChars * 75, 120_000));
+  const free = () => ws.readyState === ws.OPEN && !voiceMode && !dictation && !assistant.busy;
+  if (!free()) return;
+  const r = await checkMods(free);
+  if (!r || !(r.fresh || r.first)) return;
+  send({ type: 'reply', text: r.text, speak: true, queue: true }); // queue: nie przerywa tego, co lektor już czyta
+  if (direct && watched.has(direct.id)) send({ type: 'sent', tab: direct.id, name: direct.name }); // reply gasi na telefonie napis „agent pracuje”
 }
 
 async function handle(msg, ws) {
@@ -333,6 +358,7 @@ async function handle(msg, ws) {
     case 'key': return input.key(String(msg.key));
     case 'dictate': return dictate(String(msg.text || '').slice(0, 5000), null);
     case 'open_repo': { const target = repoPath(config, String(msg.name)); await pc.launch({ target }); return reply(`Otwieram folder: ${msg.name}.`); }
+    case 'open_mod': return quick(modPage(String(msg.name)));
     case 'voice_mode': return setVoiceMode(msg.on === true, msg.english === true);
     case 'voice_text': return voiceText(String(msg.text || '').trim().slice(0, 5000));
     case 'dictation_off': return setDictation(null);
@@ -345,7 +371,7 @@ async function handle(msg, ws) {
       receipt(msg.id, 'received');
       return runMacro(steps);
     }
-    case 'live': liveOn = !!msg.on; return;
+    case 'live': return; // do apki 1.29: przełącznik działa teraz w samym telefonie
     case 'macro_check': {
       const text = String(msg.text || '').slice(0, 500);
       const steps = resolve(text.trim());
@@ -378,8 +404,9 @@ const server = https.createServer({ key, cert, minVersion: 'TLSv1.2' }, (req, re
 });
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 server.on('upgrade', (req, socket, head) => {
-  if (!isLocal(socket.remoteAddress) || req.url !== '/ws' || !authorized(req.headers.authorization)) return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+  if (!isLocal(socket.remoteAddress) || !/^\/(ws$|wake\?)/.test(req.url) || !authorized(req.headers.authorization)) return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
   wss.handleUpgrade(req, socket, head, (ws) => {
+    if (req.url !== '/ws') return addWaker(ws, req.url);
     clients.add(ws);
     if (direct) warmCourier();
     ws.alive = true;
@@ -399,7 +426,9 @@ server.on('upgrade', (req, socket, head) => {
     refreshUsage().catch((e) => console.error('Limity:', e.message));
     assistant.pendingRequests().forEach(one);
     receipts.forEach((state, id) => one({ type: 'receipt', id, state }));
-    outbox.splice(0).forEach(one);
+    const waiting = outbox.splice(0);
+    waiting.forEach(one);
+    announceMods(ws, waiting.reduce((n, m) => n + m.text.length, 0)).catch((e) => console.error('Mody:', e.message));
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
     ws.on('close', () => { stopWatch(ws); clients.delete(ws); if (!clients.size) { if (assistant.control?.on) assistant.stop(); assistant.denyAll(); dictation = null; if (voiceMode) setVoiceMode(false); } });
@@ -410,7 +439,7 @@ server.on('upgrade', (req, socket, head) => {
 });
 process.on('exit', () => { usageReader.stop(); stopCourier(); input.stopInput(); pc.stopHelpers(); });
 setInterval(() => {
-  for (const c of clients) { if (!c.alive) c.terminate(); else { c.alive = false; c.ping(); } }
+  for (const c of [...clients, ...wakeSockets()]) { if (!c.alive) c.terminate(); else { c.alive = false; c.ping(); } }
 }, 20_000);
 setInterval(() => { if (clients.size) send({ type: 'stats', ...pc.stats() }); }, 3000);
 // Makra przygotowane na komputerze trafiają na telefon same. Nieznane tej wersji serwera czekają na nowszą.

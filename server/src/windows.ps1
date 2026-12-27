@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][ValidateSet('list','focus','minimize','close','desktop','key','folders','closefolders','serve')][string]$Action, [long]$Id = 0, [int]$Key = 0, [int]$Times = 1)
+﻿param([Parameter(Mandatory)][ValidateSet('list','focus','minimize','close','desktop','key','folders','closefolders','shells','serve')][string]$Action, [long]$Id = 0, [int]$Key = 0, [int]$Times = 1)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -TypeDefinition @'
@@ -34,6 +34,10 @@ public static class Win {
 }
 '@
 function Invoke-Win([string]$Action, [long]$Id, [int]$Key, [int]$Times) {
+# Shelle uruchomione przez sesje Claude Code o podanym PID, takze te w tle
+if ($Action -eq 'shells') {
+  return @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$Id" -Property Name | Where-Object { $_.Name -in 'bash.exe','sh.exe','powershell.exe','pwsh.exe' }).Count
+}
 if ($Action -eq 'list') {
   $r = @(foreach ($h in [Win]::All()) {
     $p = 0; [void][Win]::GetWindowThreadProcessId($h, [ref]$p)

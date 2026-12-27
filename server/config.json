@@ -2,6 +2,7 @@
   "port": 8765,
   "reposDir": "C:\\Users\\usmat\\source\\repos",
   "nexusGame": "carmechanicsimulator2027",
+  "nexusUser": 182732634,
   "mods": {
     "BlastCoreOS": { "id": 16, "aliases": ["blastcore", "blast core", "blast kor", "blastcor"] },
     "OXL": { "id": 7, "aliases": ["oxl", "o x l"] },

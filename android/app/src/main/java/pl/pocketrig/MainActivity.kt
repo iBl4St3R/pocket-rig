@@ -94,7 +94,7 @@ private val Bg = Color(0xFF0F1418)
 private val Card = Color(0xFF1C242A)
 private val Warn = Color(0xFFFFB454)
 
-class Entry(val mine: Boolean, val text: String = "", val image: Bitmap? = null) {
+class Entry(val mine: Boolean, val text: String = "", val image: Bitmap? = null, val at: Long = System.currentTimeMillis()) {
     val id = java.util.UUID.randomUUID().toString()
     var state by mutableStateOf("") // sending, received, delivered, failed, unknown
 }
@@ -115,6 +115,8 @@ class MainActivity : ComponentActivity() {
     private val logs = HashMap<String, SnapshotStateList<Entry>>()
     private fun logOf(id: String) = logs.getOrPut(id) { mutableStateListOf() }
     private val log get() = logOf(tab)
+    private val shown = HashMap<String, HashSet<Long>>() // czasy wypowiedzi agenta, które są już w czacie karty
+    private val since = HashMap<String, Long>() // koniec pierwszej historii karty: starszych już nie dokładamy
     private val unread = mutableStateListOf<String>()
     private val busy = mutableStateMapOf<String, String>()
     private val streams = mutableStateMapOf<String, String>()
@@ -143,6 +145,7 @@ class MainActivity : ComponentActivity() {
     private var readAloud by mutableStateOf(true)
     private var mirrorSound by mutableStateOf(false) // dźwięk telefonu na komputerze zamiast w telefonie
     private var mirror by mutableStateOf(false) // lustro telefonu otwarte na komputerze
+    private var wake by mutableStateOf(false) // budzik, gdy agent z otwartej karty skończy pracę
     private var live by mutableStateOf(false) // relacja na żywo z pracy agenta
     private var memory by mutableStateOf<Int?>(null) // zapełnienie pamięci asystenta w procentach
     private class Pick(val title: String, val action: String, val items: List<String>)
@@ -196,12 +199,16 @@ class MainActivity : ComponentActivity() {
         if (ok) startListening() else add(Entry(false, "Bez zgody na mikrofon możesz tylko pisać."))
     }
 
+    private val notePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) switchWake(true) else add(Entry(false, "Bez zgody na powiadomienia budzik nie pokaże się na zablokowanym ekranie. Włącz ją w ustawieniach aplikacji."))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         model = prefs.getString("model", "haiku")!!
         readAloud = prefs.getBoolean("aloud", true); live = prefs.getBoolean("live", false)
-        keepOn = prefs.getBoolean("keepOn", false); turns = prefs.getInt("turns", 0)
+        wake = prefs.getBoolean("wake", false); keepOn = prefs.getBoolean("keepOn", false); turns = prefs.getInt("turns", 0)
         manualMic = prefs.getBoolean("manualMic", false)
         themeBlue = prefs.getBoolean("themeBlue", true)
         if (!loadShortcuts("shortcuts", shortcuts)) shortcuts.addAll(listOf("Głos na tekst" to "uruchom głos na tekst", "PL → angielski" to "uruchom głos na angielski", "Discord" to "otwórz discorda", "Bugi IAC" to "wejdź na nexusa do import any car w sekcję bugów").map { Macro(it.first, it.second) })
@@ -227,10 +234,38 @@ class MainActivity : ComponentActivity() {
         // Zrzuty są duże, więc w pamięci zostaje ostatnich 10
         log.filter { it.image != null }.dropLast(10).forEach { old -> log[log.indexOf(old)] = Entry(false, "(starszy zrzut usunięty)") }
     }
+    /** Wypowiedź agenta z komputera. at = 0: serwer nie podał czasu. */
+    private fun addAgent(text: String, at: Long, to: String) { if (at == 0L || shown.getOrPut(to) { HashSet() }.add(at)) add(Entry(false, text), to) }
+    /** Pierwsza historia wypełnia pusty czat, a każda następna dokłada to, co agent napisał, gdy karta albo apka była zamknięta. */
+    private fun addHistory(items: JSONArray, to: String) {
+        val log = logOf(to); val seen = shown.getOrPut(to) { HashSet() }
+        val first = log.isEmpty(); val from = since[to] ?: 0L
+        var missed: String? = null
+        for (i in 0 until items.length()) {
+            val it = items.getJSONObject(i); val at = it.optLong("at"); val mine = it.getBoolean("mine")
+            if (!first && (at <= from || it.optBoolean("phone"))) continue
+            if (at != 0L && !seen.add(at)) continue
+            val e = Entry(mine, it.getString("text"), at = if (at == 0L) System.currentTimeMillis() else at)
+            if (first) log.add(e) else { log.add(log.indexOfLast { old -> old.at <= at } + 1, e); if (!mine) missed = e.text }
+        }
+        if (to !in since) since[to] = seen.maxOrNull() ?: 0L
+        while (log.size > 200) log.removeAt(0)
+        if (live && readAloud && !listening && !voiceText) missed?.let { voice.speakLive(it, false, false) } // tylko najnowsza
+    }
     private fun command(type: String, vararg extra: Pair<String, Any>) =
         link.send(JSONObject().put("type", type).apply { extra.forEach { put(it.first, it.second) } })
 
     private fun setAloud(on: Boolean) { readAloud = on; prefs.edit().putBoolean("aloud", on).apply(); if (!on) voice.hush() }
+    private fun switchWake(on: Boolean) {
+        if (on && android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) { notePermission.launch(Manifest.permission.POST_NOTIFICATIONS); return }
+        wake = on; prefs.edit().putBoolean("wake", on).apply(); syncWake()
+        if (on && android.os.Build.VERSION.SDK_INT >= 34 && !getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()) {
+            Toast.makeText(this, "Zezwól na powiadomienia pełnoekranowe, żeby budzik pokazał się na zablokowanym ekranie", Toast.LENGTH_LONG).show()
+            runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName"))) }
+        }
+    }
+    /** Budzik pilnuje agenta z otwartej karty. Asystent nie jest sesją, więc na jego karcie nie ma kogo pilnować. */
+    private fun syncWake() { if (wake && tab.isNotEmpty()) WakeService.watch(this, tab, agents.find { it.id == tab }?.folder?.ifEmpty { null } ?: agent) else WakeService.stop(this) }
     private fun switchLive(on: Boolean) { live = on; prefs.edit().putBoolean("live", on).apply(); command("live", "on" to on); if (on) setAloud(true) else voice.hush() }
     private fun say(text: String, type: String = "say") {
         voice.hush()
@@ -277,11 +312,12 @@ class MainActivity : ComponentActivity() {
             "hello" -> { serverVersion = m.optString("version"); if (m.optBoolean("busy")) working = "pracuję"; checkMacros(); command("live", "on" to live) }
             "live" -> {
                 val text = m.getString("text")
-                if (m.optBoolean("final")) { busy.remove(to); add(Entry(false, text), to) } else busy[to] = text
+                if (m.optBoolean("final")) busy.remove(to) else busy[to] = if (m.optBoolean("step")) text else "agent pracuje"
+                if (!m.optBoolean("step")) addAgent(text, m.optLong("at"), to)
                 if (live && readAloud && !listening && !voiceText) voice.speakLive(text, m.optBoolean("english"), m.optBoolean("step"))
             }
-            "mode" -> { agent = m.getString("name"); tab = m.optString("id"); unread.remove(tab) }
-            "history" -> if (logOf(to).isEmpty()) { val l = m.getJSONArray("items"); for (i in 0 until l.length()) l.getJSONObject(i).let { logOf(to).add(Entry(it.getBoolean("mine"), it.getString("text"))) } }
+            "mode" -> { agent = m.getString("name"); tab = m.optString("id"); unread.remove(tab); syncWake() }
+            "history" -> addHistory(m.getJSONArray("items"), to)
             "agents" -> {
                 val worked = agents.filter { it.status == "busy" }.map { it.id }
                 agents.clear(); val l = m.getJSONArray("list"); for (i in 0 until l.length()) l.getJSONObject(i).let { agents.add(Agent(it.getString("id"), it.optString("name"), it.optString("folder"), it.optString("status"))) }
@@ -322,8 +358,8 @@ class MainActivity : ComponentActivity() {
                 streams.remove(to); busy.remove(to)
                 val text = m.getString("text")
                 if (pilot || voiceText) typed = text
-                add(Entry(false, text), to)
-                if (m.optBoolean("speak") && readAloud && !listening && !voiceText) voice.speak(m.optString("from").let { if (it.isEmpty()) text else "$it: $text" })
+                addAgent(text, m.optLong("at"), to)
+                if (m.optBoolean("speak") && readAloud && !listening && !voiceText) if (m.optBoolean("queue")) voice.speakLive(text, false, false) else voice.speak(m.optString("from").let { if (it.isEmpty()) text else "$it: $text" })
             }
             "image" -> {
                 val bytes = Base64.decode(m.getString("data"), Base64.DEFAULT)
@@ -648,6 +684,7 @@ class MainActivity : ComponentActivity() {
             Tile("🖱️", if (pilot) "Zamknij Pilota" else "Pilot", green, enabled = online) { pilot = !pilot; typed = ""; if (pilot) command("preview") },
             Tile(if (readAloud) "🔊" else "🔇", if (readAloud) "Czytanie wł." else "Czytanie wył.", if (readAloud) green else Card, keepOpen = true) { setAloud(!readAloud) },
             Tile("📡", if (live) "Na żywo wł." else "Na żywo wył.", if (live) green else Card, keepOpen = true) { switchLive(!live) },
+            Tile("⏰", if (wake) "Wakeup wł." else "Wakeup wył.", if (wake) green else Card, note = if (wake && tab.isEmpty()) "wybierz kartę agenta" else "", keepOpen = true) { switchWake(!wake) },
             Tile("🪟", "Aktywne okno", enabled = online) { pilot = false; command("shot", "target" to "active") }) +
             (1..3).map { n -> Tile("🖥️", "Ekran $n na żywo", enabled = online) { pilot = false; watch(n) } } +
             listOf(Triple("🤖", "Agenci", "jacy agenci"), Triple("📦", "Commity", "nowe commity"), Triple("📊", "Limity", "usage")).map { (icon, label, text) -> Tile(icon, label, enabled = ready) { order(text) } } +

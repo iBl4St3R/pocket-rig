@@ -27,7 +27,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
 /** Szyfrowane połączenie z PC. Ufa wyłącznie certyfikatowi, którego odcisk był w kodzie QR. */
-class Link(context: Context, private val onState: (Boolean) -> Unit, private val onMessage: (JSONObject) -> Unit, private val onFrame: (Int, Bitmap?) -> Unit) {
+class Link(context: Context, private val onState: (Boolean) -> Unit, private val onMessage: (JSONObject) -> Unit, private val onFrame: (Int, Bitmap?) -> Unit, private val path: () -> String = { "/ws" }) {
     private val prefs = context.getSharedPreferences("rig", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private var client: OkHttpClient? = null
@@ -89,7 +89,7 @@ class Link(context: Context, private val onState: (Boolean) -> Unit, private val
     private fun open() {
         if (!active) return
         val c = client ?: client(prefs.getString("print", "")!!).also { client = it }
-        val request = Request.Builder().url("wss://${prefs.getString("host", "")}:${prefs.getString("port", "")}/ws")
+        val request = Request.Builder().url("wss://${prefs.getString("host", "")}:${prefs.getString("port", "")}${path()}")
             .header("Authorization", "Bearer ${prefs.getString("token", "")}").build()
         socket = c.newWebSocket(request, object : WebSocketListener() {
             private fun ifCurrent(ws: WebSocket, run: () -> Unit) { main.post { if (active && ws === socket) run() } }

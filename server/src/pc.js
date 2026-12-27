@@ -177,23 +177,63 @@ export async function agents() {
   const stdout = (process.env.POCKET_RIG_AGENTS?.startsWith('@') ? fs.readFileSync(process.env.POCKET_RIG_AGENTS.slice(1), 'utf8') : process.env.POCKET_RIG_AGENTS) || (await run(claudeExe, ['agents', '--json'], opts)).stdout; // zmienna tylko do testów
   return JSON.parse(stdout).map((a) => ({
     id: a.sessionId, name: a.name, folder: path.basename(a.cwd || ''), status: a.status,
+    pid: a.pid, startedAt: a.startedAt,
     minutes: a.startedAt ? Math.round((Date.now() - a.startedAt) / 60_000) : null,
   }));
 }
 const textOf = (c) => typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b.type === 'text').map((b) => b.text).join('\n') : '';
-function sessionLog(id) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Zły identyfikator sesji');
-  const root = path.join(os.homedir(), '.claude', 'projects');
-  const file = fs.readdirSync(root).map((d) => path.join(root, d, id + '.jsonl')).find((f) => fs.existsSync(f));
-  if (!file) return null;
-  // Logi bywają ogromne, więc czytamy tylko końcówkę.
+// Logi mają dziesiątki MB, a jeden zrzut ekranu w logu bywa większy niż 1 MB. Dlatego na początku czytamy
+// większą końcówkę, a potem tylko to, co przybyło. Dzięki temu żadna wiadomość nie wypada z odczytu.
+const FIRST_READ = 8 * 1024 * 1024, KEEP = 2000;
+const logs = new Map(); // plik -> { pos, entries }
+export function readLog(file) {
   const size = fs.statSync(file).size;
-  const length = Math.min(size, 1024 * 1024);
-  const buf = Buffer.alloc(length);
+  let log = logs.get(file);
+  if (!log || size < log.pos) logs.set(file, log = { pos: Math.max(0, size - FIRST_READ), entries: [], helpers: new Map() });
+  if (size === log.pos) return log.entries;
+  const buf = Buffer.alloc(size - log.pos);
   const fd = fs.openSync(file, 'r');
-  try { fs.readSync(fd, buf, 0, length, size - length); } finally { fs.closeSync(fd); }
-  return buf.toString('utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
-    .filter((e) => !e.isSidechain && !e.isMeta && ['user', 'assistant'].includes(e.type));
+  let got;
+  try { got = fs.readSync(fd, buf, 0, buf.length, log.pos); } finally { fs.closeSync(fd); }
+  const end = buf.lastIndexOf(10, got - 1) + 1; // niedokończona linia poczeka na następny odczyt
+  if (got < 1 || !end) return log.entries;
+  log.pos += end;
+  for (const line of buf.toString('utf8', 0, end).split('\n')) {
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e.toolUseResult?.status === 'async_launched') log.helpers.set(e.toolUseResult.agentId, Date.parse(e.timestamp));
+    else if (log.helpers.size && line.includes('<status>')) for (const m of line.matchAll(/<task-id>([^<]+)<\/task-id>/g)) log.helpers.delete(m[1]);
+    if (e.isSidechain || e.isMeta || !['user', 'assistant'].includes(e.type)) continue;
+    if (e.type === 'user' && Array.isArray(e.message?.content) && !e.message.content.some((x) => x.type === 'text')) continue; // wyniki narzędzi
+    log.entries.push({ type: e.type, timestamp: e.timestamp, message: { stop_reason: e.message?.stop_reason, content: Array.isArray(e.message?.content) ? e.message.content.filter((x) => ['text', 'tool_use'].includes(x.type)) : e.message?.content } });
+  }
+  if (log.entries.length > KEEP) log.entries.splice(0, log.entries.length - KEEP);
+  return log.entries;
+}
+/** Podagenci w tle bez wpisu o zakończeniu, uruchomieni po chwili since */
+export const openHelpers = (file, since = 0) => { readLog(file); return [...logs.get(file).helpers.values()].filter((t) => t > since).length; };
+const logFiles = new Map(); // id sesji -> plik
+function sessionFile(id) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Zły identyfikator sesji');
+  let file = logFiles.get(id);
+  if (!file || !fs.existsSync(file)) {
+    const root = path.join(os.homedir(), '.claude', 'projects');
+    file = fs.readdirSync(root).map((d) => path.join(root, d, id + '.jsonl')).find((f) => fs.existsSync(f));
+    if (!file) return null;
+    logFiles.set(id, file);
+  }
+  return file;
+}
+const sessionLog = (id) => { const file = sessionFile(id); return file && readLog(file); };
+/** Czy sesja bez statusu "busy" jednak coś robi: ma włączony shell (np. testy w tle) albo podagenta */
+const checked = new Map(); // id sesji -> { at, working }
+export async function worksInBackground({ id, pid, startedAt }) {
+  const old = checked.get(id);
+  if (old && Date.now() - old.at < 5000) return old.working;
+  const file = sessionFile(id);
+  const working = (!!file && openHelpers(file, startedAt) > 0) || (Number.isSafeInteger(pid) && Number(await win('shells', pid)) > 0);
+  checked.set(id, { at: Date.now(), working });
+  return working;
 }
 // Tekst, którym agent zakończył turę po podanej chwili; null, jeśli jeszcze pracuje.
 export function finalAnswer(entries, since) {
@@ -209,7 +249,7 @@ export function progress(entries, since) {
     if (e.type !== 'assistant' || !(at > since) || !Array.isArray(e.message?.content)) continue;
     const final = e.message.stop_reason === 'end_turn';
     for (const b of e.message.content) {
-      if (b.type === 'text' && b.text.trim()) out.push({ at, final, text: b.text.trim().slice(0, final ? 6000 : 600), english: false });
+      if (b.type === 'text' && b.text.trim()) out.push({ at, final, text: b.text.trim().slice(0, 6000), english: false });
       if (b.type !== 'tool_use') continue;
       const file = b.input?.file_path && path.basename(String(b.input.file_path));
       const text = String(b.input?.description || (file ? (b.name === 'Read' ? 'Czytam plik ' : 'Zmieniam plik ') + file : '')).slice(0, 200);
@@ -218,17 +258,18 @@ export function progress(entries, since) {
   }
   return out;
 }
-// Ostatnie wypowiedzi z terminala, żeby po wejściu na kartę było widać, o czym mowa
-export function history(entries, count = 12) {
+// Ostatnie wypowiedzi z terminala. at pozwala telefonowi dołożyć tylko to, czego jeszcze nie ma;
+// phone: wiadomość z telefonu, którą on sam już pokazuje.
+export function history(entries, count = 40) {
   const out = [];
   for (const e of entries) {
-    let text = textOf(e.message?.content).trim();
+    let text = textOf(e.message?.content).trim(), phone = null;
     if (e.type === 'user') {
-      const phone = /przez Pocket Rig[^:]*: "([\s\S]*)"\s*<\/cross-session-message>/.exec(text);
+      phone = /przez Pocket Rig[^:]*: "([\s\S]*)"\s*<\/cross-session-message>/.exec(text);
       if (phone) text = phone[1];
       else if (/^(<|\[Request|This session is being continued|Another Claude session|Caveat:)/.test(text)) continue;
     }
-    if (text) out.push({ mine: e.type === 'user', text: text.slice(0, 3000) });
+    if (text) out.push({ mine: e.type === 'user', text: text.slice(0, 6000), ...(e.timestamp && { at: Date.parse(e.timestamp) }), ...(phone && { phone: true }) });
   }
   return out.slice(-count);
 }

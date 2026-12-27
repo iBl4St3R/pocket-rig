@@ -1,4 +1,4 @@
-# Wiedza o projekcie (stan z 2026-12-25, apka 1.29, serwer 1.2.0)
+# Wiedza o projekcie (stan z 2026-12-26, apka 1.31, serwer 1.5.0)
 
 ## Serwer (`server/src`)
 - `index.js`: połączenia WSS, `handle()` (wiadomości z telefonu), `quick()` (polecenia bez AI), `runMacro()`, karty agentów, relacja na żywo.
@@ -9,6 +9,7 @@
 - **Agent w terminalu: zamiast pisać skrypty, użyj `node rig.mjs "polecenie"`** w `server` (`--plan` tylko pokazuje kroki). Działa na prawdziwym ekranie, więc na prośbę użytkownika. Szanuje wyłącznik „Sterowanie PC”.
 - `claude.js`: `Assistant` (domyślnie Haiku), `Translator`, `Courier` (listonosz), `UsageReader` (limity).
 - `watch.js`: podgląd monitora na żywo. Telefon wysyła `watch` (`screen`, 0 = koniec; `id` 0–255), serwer odsyła klatki binarne: bajt `id` + JPEG, a telefon potwierdza każdą przez `watch_ok` (najwyżej 2 niepotwierdzone). Klatki robi osobny proces `shot.ps1` poleceniem `live`, ok. 35 ms na klatkę 3440x1440, 150–300 KB; działa tylko, gdy ktoś ogląda.
+- `mods.js`: pobrania modów z publicznego `api.nexusmods.com/v2/graphql` (bez klucza, filtr `uploaderId` = `nexusUser`, wszystkie gry). Stan w `mods.json`; każde sprawdzenie, także automatyczne po połączeniu telefonu (`announceMods`), przesuwa punkt odniesienia. Lista używa istniejącego ekranu `pick` w apce, stąd ikona folderu. Test: `POCKET_RIG_MODS` (JSON z udawanymi modami).
 - `mirror.js`: lustro telefonu (scrcpy). `control.js`, `limits.js`: sterowanie przez AI i wyłączniki. `security.js`: parowanie, certyfikat.
 - Dane: `%LOCALAPPDATA%\pocket-rig` (`devices.json`, `session.json`, `mode.json`, `usage.json`, `mirror.json`). Makro na telefon: zapisz `phone-macros.json` jako `[{"name","text"}]` (nazwa do 20 znaków); serwer sprawdza co 3 s.
 - Zmienne do testów: `POCKET_RIG_DRY`, `POCKET_RIG_DATA`, `POCKET_RIG_PORT`, `POCKET_RIG_TEST_CODE`, `POCKET_RIG_AGENTS` (JSON z udawanymi sesjami albo `@plik`).
@@ -20,6 +21,17 @@
 - Sesje pomocnicze trafiają do `helperSessions`, żeby nie pokazywać się jako karty.
 - `history()` w `pc.js` szuka frazy `przez Pocket Rig…: "…"`. Nie zmieniaj formatu wiadomości.
 - Na karcie agenta Pocket Rig działają polecenia bez AI. Na karcie innego agenta wszystko idzie tylko do niego.
+
+## Czat agenta (od 1.30)
+- `history` (przy połączeniu i zmianie karty) i `live` niosą `at`, czas wpisu w logu sesji. Po nim apka pomija powtórki i dokłada brakujące wiadomości (`addHistory`). `live` idzie zawsze; czy czytać na głos, decyduje apka. Relacja rusza od ostatniego wpisu historii, więc między nimi nic nie ginie.
+- `readLog` w `pc.js` czyta 8 MB końcówki, a potem tylko przyrost. Wcześniejszy odczyt ostatniego 1 MB gubił wiadomości, gdy w logu był duży zrzut.
+- Do 1.29 wiadomości w trakcie pracy były tylko chwilowym statusem przy „Na żywo”, a bez niego nie było ich wcale.
+
+## Wakeup (budzik, od 1.31)
+- Serwer: `wake.js`, osobne połączenie `/wake?id=SESJA&worked=0|1`. Nie jest w `clients`, bo inaczej zabierałoby odpowiedzi czekające na apkę. Koniec pracy = 10 s bez statusu `busy`, bez shella i bez podagenta (`worksInBackground` w `pc.js`: shelle to bezpośrednie procesy potomne `claude.exe`, podagenci z logu). Decyzja użytkownika; `worked=1` pozwala zadzwonić, gdy agent skończył w czasie zerwania połączenia.
+- Apka: `Wake.kt`. `WakeService` (usługa pierwszoplanowa `specialUse`; `dataSync` ma limit 6 h na dobę) działa, dopóki przełącznik jest włączony i otwarta jest karta agenta. Procesor i Wi-Fi trzyma tylko podczas pracy agenta. `AlarmActivity` pokazuje się nad blokadą.
+- Agent, który skończył turę i czeka na zadanie w tle, ma status `idle`; stąd sprawdzanie shelli. Shell, który nigdy się nie kończy (np. serwer deweloperski), wstrzymuje budzik.
+- Wpisom o końcu shelli w logu nie można ufać: części brakuje.
 
 ## Limity
 Odczyt przez eksperymentalną metodę SDK `usage_EXPERIMENTAL_…` (to samo co `/usage`), koszt 0, bez modelu. Po aktualizacji SDK nazwa może się zmienić. Wtedy `UsageReader` zwraca `null`, a pasek pokazuje ostatni znany stan.
@@ -69,6 +81,8 @@ Agent w terminalu może sprawdzić stan telefonu użytkownika, gdy działa debug
 - Crime City: `C:\Unity projects\CrimeCity`.
 
 ## Jeszcze niesprawdzone na żywo
+- Wakeup na prawdziwym telefonie: głośność i całonocne działanie w tle (na emulatorze dzwoni przy zgaszonym ekranie i wymuszonym uśpieniu).
+- Lista modów i komunikat o nowych pobraniach na prawdziwym telefonie (serwer sprawdzony testami i prawdziwym zapytaniem do Nexusa).
 - Ręczny mikrofon (`manualMic`): Android dzieli mowę na fragmenty, więc sprawdzić, czy przy długich przerwach nie gubi słów i nie piszczy.
 - „Zamknij wszystkie karty” nowym sposobem w prawdziwej przeglądarce.
 - Kopiowanie zrzutu do schowka (zapis do pliku sprawdzony), „wklej”, „znajdź na stronie” i odtworzenie filmu przez „puść”.
